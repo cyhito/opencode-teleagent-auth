@@ -193,6 +193,47 @@ describe('readCookieValues', () => {
     }
   })
 
+  it('COOKIE_SQL 认父域 cookie，且 portal 子域排在前面（issue #7）', () => {
+    const { home, userData, cleanup } = makeHome()
+    try {
+      touch(path.join(userData, 'Cookies'))
+      let sql = ''
+      readCookieValues(path.join(userData, 'Cookies'), {
+        run: (args) => { sql = args.sql; return 'operationToken|abc\n' },
+      })
+      expect(sql).toContain("'.teleai.com.cn'")
+      expect(sql).toContain("'teleai.com.cn'")
+      expect(sql).toContain("'.agent.teleai.com.cn'")
+      expect(sql).toContain('ORDER BY length(host_key)')
+    } finally {
+      cleanup()
+    }
+  })
+
+  it('行解析：父域 cookie 有效，无关子域拒绝，portal 子域优先', () => {
+    const { home, userData, cleanup } = makeHome()
+    try {
+      const db = touch(path.join(userData, 'Cookies'))
+      const rows = [
+        { name: 'operationToken', value: 'parent-value', host_key: '.teleai.com.cn' },
+        { name: 'operToken', value: 'second-parent-value', host_key: 'teleai.com.cn' },
+        { name: 'operationToken', value: 'unrelated-value', host_key: '.other.teleai.com.cn' },
+      ]
+      expect(readCookieValues(db, { run: () => rows })).toEqual({
+        operationToken: 'parent-value', operToken: 'second-parent-value',
+      })
+      const withPortal = [
+        { name: 'operationToken', value: 'portal-value', host_key: '.agent.teleai.com.cn' },
+        ...rows,
+      ]
+      expect(readCookieValues(db, { run: () => withPortal })).toEqual({
+        operationToken: 'portal-value', operToken: 'second-parent-value',
+      })
+    } finally {
+      cleanup()
+    }
+  })
+
   it('run 抛 no such table: cookies → 返回 null 且不抛错、不记日志', () => {
     const { home, userData, cleanup } = makeHome()
     try {
