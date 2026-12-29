@@ -23,7 +23,8 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { normalizeContentBody, UPSTREAM_PART_TYPES } from '../lib/content.mjs'
-import { VISION_MODEL_IDS, visionOf } from '../lib/models.mjs'
+import { visionModelIds, visionOf } from '../lib/models.mjs'
+import { invalidateCatalog } from '../lib/catalog.mjs'
 import TeleAgentPlugin from '../index.mjs'
 import { writeAsar } from './helpers/asar-fixture.mjs'
 import { sealFixture } from './helpers/credential-fixture.mjs'
@@ -36,12 +37,29 @@ function bodyOf(messages, extra = {}) {
 }
 
 describe('上游认的内容块', () => {
+  const prev = {
+    TELEAGENT_DATA: process.env.TELEAGENT_DATA,
+    TELEAGENT_CONFIG: process.env.TELEAGENT_CONFIG,
+  }
+  beforeEach(() => {
+    process.env.TELEAGENT_DATA = '/tmp/te-content-vision-does-not-exist'
+    process.env.TELEAGENT_CONFIG = '/tmp/te-content-vision-does-not-exist-config'
+    invalidateCatalog()
+  })
+  afterEach(() => {
+    for (const [key, value] of Object.entries(prev)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    invalidateCatalog()
+  })
+
   it('只有 text 与 image_url（上游 400 原话里的取值范围）', () => {
     expect(UPSTREAM_PART_TYPES).toEqual(['text', 'image_url'])
   })
 
   it('visionOf 只对实测支持图片的两个模型为真', () => {
-    expect(VISION_MODEL_IDS).toEqual(['chat-pro', 'chat-flash'])
+    expect(visionModelIds()).toEqual(['chat-pro', 'chat-flash'])
     expect(visionOf('chat-pro')).toBe(true)
     expect(visionOf('chat-flash')).toBe(true)
     expect(visionOf('chat-flagship')).toBe(false)
@@ -407,6 +425,7 @@ describe('loader fetch 的接线', () => {
     process.env.TELEAGENT_CONFIG = path.join(home, '.config', 'TeleAgent')
     process.env.TELEAGENT_APP_PATH = home
     process.env.PATH = `${stubbed}${path.delimiter}${prev.PATH ?? ''}`
+    invalidateCatalog()
   })
 
   afterEach(() => {
@@ -414,6 +433,7 @@ describe('loader fetch 的接线', () => {
       if (v === undefined) delete process.env[k]
       else process.env[k] = v
     }
+    invalidateCatalog()
     try { fs.rmSync(home, { recursive: true, force: true }) } catch { /* ignore */ }
     try { fs.rmSync(stubbed, { recursive: true, force: true }) } catch { /* ignore */ }
   })
@@ -661,6 +681,7 @@ describe('本地拦截发生在读凭据之前（没登录也能给出正确的�
     process.env.TELEAGENT_DATA = '/tmp/te-content-does-not-exist'
     process.env.TELEAGENT_CONFIG = '/tmp/te-content-does-not-exist-config'
     process.env.TELEAGENT_APP_PATH = '/tmp/te-content-does-not-exist-app'
+    invalidateCatalog()
   })
 
   afterEach(() => {
@@ -668,6 +689,7 @@ describe('本地拦截发生在读凭据之前（没登录也能给出正确的�
       if (v === undefined) delete process.env[k]
       else process.env[k] = v
     }
+    invalidateCatalog()
   })
 
   it('图片请求先撞上内容块检查（400），不撞凭据检查', async () => {

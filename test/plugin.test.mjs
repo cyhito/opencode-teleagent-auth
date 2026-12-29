@@ -12,7 +12,8 @@ import { fileURLToPath } from 'node:url'
 import { writeAsar } from './helpers/asar-fixture.mjs'
 
 import TeleAgentPlugin, { PROVIDER, _internal } from '../index.mjs'
-import { MODELS } from '../lib/models.mjs'
+import { currentModels } from '../lib/models.mjs'
+import { invalidateCatalog } from '../lib/catalog.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const PKG = JSON.parse(readFileSync(path.join(HERE, '..', 'package.json'), 'utf8'))
@@ -79,14 +80,31 @@ describe('插件导出', () => {
 })
 
 describe('config 钩子', () => {
-  it('声明供应商与 5 个模型', async () => {
+  const prev = {
+    TELEAGENT_DATA: process.env.TELEAGENT_DATA,
+    TELEAGENT_CONFIG: process.env.TELEAGENT_CONFIG,
+  }
+  beforeEach(() => {
+    process.env.TELEAGENT_DATA = '/tmp/te-plugin-catalog-does-not-exist'
+    process.env.TELEAGENT_CONFIG = '/tmp/te-plugin-catalog-does-not-exist-config'
+    invalidateCatalog()
+  })
+  afterEach(() => {
+    for (const [key, value] of Object.entries(prev)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    invalidateCatalog()
+  })
+
+  it('声明供应商与保底目录里的模型', async () => {
     const h = await hooks()
     const cfg = {}
     await h.config(cfg)
     const provider = cfg.provider[PROVIDER]
     expect(provider.name).toBe('TeleAgent')
     expect(provider.npm).toBe('@ai-sdk/openai-compatible')
-    expect(Object.keys(provider.models)).toEqual(MODELS.map((m) => m.id))
+    expect(Object.keys(provider.models)).toEqual(currentModels().map((m) => m.id))
   })
 
   it('用 ??= ，不覆盖用户已有的配置', async () => {
@@ -106,13 +124,30 @@ describe('config 钩子', () => {
 })
 
 describe('provider.models 钩子', () => {
+  const prev = {
+    TELEAGENT_DATA: process.env.TELEAGENT_DATA,
+    TELEAGENT_CONFIG: process.env.TELEAGENT_CONFIG,
+  }
+  beforeEach(() => {
+    process.env.TELEAGENT_DATA = '/tmp/te-plugin-catalog-does-not-exist'
+    process.env.TELEAGENT_CONFIG = '/tmp/te-plugin-catalog-does-not-exist-config'
+    invalidateCatalog()
+  })
+  afterEach(() => {
+    for (const [key, value] of Object.entries(prev)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    invalidateCatalog()
+  })
+
   it('把厂商倍率补回模型上（config 那层的 rate 到不了 magpie）', async () => {
     const h = await hooks()
     const cfg = {}
     await h.config(cfg)
     const provider = cfg.provider[PROVIDER]
     const listed = await h.provider.models(provider)
-    for (const m of MODELS) expect(listed[m.id].rate).toBe(m.rate)
+    for (const m of currentModels()) expect(listed[m.id].rate).toBe(m.rate)
   })
 
   it('不认识的模型原样返回（不丢字段、不抛）', async () => {
@@ -239,6 +274,7 @@ describe('loader（没有凭据时）', () => {
     // 指到不存在的目录：loader 会在发请求**之前**就失败，不会碰网络
     process.env.TELEAGENT_DATA = '/tmp/te-magpie-does-not-exist'
     process.env.TELEAGENT_CONFIG = '/tmp/te-magpie-does-not-exist-config'
+    invalidateCatalog()
     install = mkdtempSync(path.join(os.tmpdir(), 'teleagent-plugin-'))
     writeAsar(path.join(install, 'app.asar'), { 'package.json': '{"version":"2.7.1"}' })
     process.env.TELEAGENT_APP_PATH = install
@@ -251,6 +287,7 @@ describe('loader（没有凭据时）', () => {
     else process.env.TELEAGENT_CONFIG = prevCfg
     if (prevApp === undefined) delete process.env.TELEAGENT_APP_PATH
     else process.env.TELEAGENT_APP_PATH = prevApp
+    invalidateCatalog()
     rmSync(install, { recursive: true, force: true })
   })
 
@@ -324,6 +361,23 @@ describe('explainFailure', () => {
 })
 
 describe('目录外模型的拦截', () => {
+  const prev = {
+    TELEAGENT_DATA: process.env.TELEAGENT_DATA,
+    TELEAGENT_CONFIG: process.env.TELEAGENT_CONFIG,
+  }
+  beforeEach(() => {
+    process.env.TELEAGENT_DATA = '/tmp/te-plugin-ghost-does-not-exist'
+    process.env.TELEAGENT_CONFIG = '/tmp/te-plugin-ghost-does-not-exist-config'
+    invalidateCatalog()
+  })
+  afterEach(() => {
+    for (const [key, value] of Object.entries(prev)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    invalidateCatalog()
+  })
+
   it('404 且提示可用模型，不读凭据、不发请求', async () => {
     const h = await hooks()
     const opts = await h.auth.loader(async () => ({ key: 'v1_public_1' }))

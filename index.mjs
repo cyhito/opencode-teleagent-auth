@@ -6,7 +6,8 @@
  *
  * ## 它做什么
  *
- *   1. 在 `config` 钩子里声明供应商 `teleagent` 与 5 个模型；
+ *   1. 在 `config` / `provider.models` 钩子里声明供应商 `teleagent` 与模型目录——
+ *      目录跟着桌面端账号配置走（`lib/catalog.mjs`），上新模型不用发版；
  *   2. `auth.methods` 提供「读取本机 TeleAgent 登录态」——不是填 API key，
  *      而是读出桌面端 `app-auth/token.json` 并解密（钥匙串 safeStorage）；
  *   3. `auth.loader` 为每个账号造一个 fetch：每个请求现签 ts/nonce，
@@ -29,7 +30,7 @@
  * 上游对自动化流量敏感：两个账号曾因合成探测被封。插件内置并发 2 / 每分钟 20 次 /
  * 401·403 熔断 10 分钟，并且**不做**任何启动自检式的聊天请求。
  */
-import { buildModels, MODELS, TELEAI_BASE_URL, TELEAI_ORIGIN, visionOf } from './lib/models.mjs'
+import { buildModels, currentModels, TELEAI_BASE_URL, TELEAI_ORIGIN, visionOf } from './lib/models.mjs'
 import {
   diagnoseCredential,
   listCredentialScopes,
@@ -253,13 +254,15 @@ export default async function TeleAgentPlugin(input = {}) {
           // 所以这里给一个明确但不是上游凭据的占位值。
           apiKey: `teleagent:${scope || 'default'}`,
           async fetch(fetchInput, init) {
-            // 目录外的模型 id 直接 404，**在读凭据之前**就拦下：
+            // 目录外的模型 id 直接 404，**在读凭据之前**就拦下。
+            // 目录按**本账号**读（30 秒缓存）：桌面端刚上的新模型不用重启 magpie。
             // magpie 允许 agent 传任意 model 字符串，上游对未知 id 会静默回落到
             // 默认模型（实测：请求 chat-flash，回的却是另一个厂商的模型）。
             const asked = modelOfBody(init?.body)
-            if (asked && !MODELS.some((m) => m.id === asked)) {
+            const catalog = currentModels(scope || undefined)
+            if (asked && !catalog.some((m) => m.id === asked)) {
               return new Response(JSON.stringify({
-                error: { message: `TeleAgent 没有模型 ${asked}（可用：${MODELS.map((m) => m.id).join(' / ')}）`, type: 'invalid_request_error' },
+                error: { message: `TeleAgent 没有模型 ${asked}（可用：${catalog.map((m) => m.id).join(' / ')}）`, type: 'invalid_request_error' },
               }), { status: 404, headers: { 'Content-Type': 'application/json' } })
             }
 
@@ -274,7 +277,7 @@ export default async function TeleAgentPlugin(input = {}) {
             // 规则见 lib/content.mjs：当前这轮报清楚的 400，历史里的降级成占位文字。
             const content = normalizeContentBody(init?.body, {
               model: asked,
-              vision: visionOf(asked),
+              vision: visionOf(asked, scope || undefined),
               images: textOnly ? 'textOnly' : imageModeOf(input),
             })
             if (content.error) {
@@ -352,7 +355,7 @@ export default async function TeleAgentPlugin(input = {}) {
               // 不能回头用原始 body：那会把 medium / 关闭思考之类原样带回去，重试还是 400
               const stripped = normalizeContentBody(init?.body, {
                 model: asked,
-                vision: visionOf(asked),
+                vision: visionOf(asked, scope || undefined),
                 images: 'textOnly',
               })
               if (stripped.changed && !stripped.error) {
@@ -446,17 +449,31 @@ export default async function TeleAgentPlugin(input = {}) {
 
     // ---------------------------------------------------- 每个账号的模型清单
     //
-    // 本机每个账号的模型都一样（同一个上游目录），所以从 `MODELS` 里按 id 补回
-    // 厂商自己的字段。**`rate` 必须在 models 钩子里重新给一遍**：`config` 钩子里的
-    // `rate` 只会用来构建 OpenCode 的 Model（那一层没有 rate 字段），magpie 是
-    // 从 models 钩子的返回值上读 `rate` / `free` / `rateWas` 的。
+    // 按**本账号**重读桌面端目录（30 秒缓存，见 lib/catalog.mjs）：桌面端上新
+    // 模型 / 调窗口后，magpie 下一次列模型就能看到，不用等插件发版。
+    // **`rate` 必须在 models 钩子里重新给一遍**：`config` 钩子里的 `rate` 只会
+    // 用来构建 OpenCode 的 Model（那一层没有 rate 字段），magpie 是从 models
+    // 钩子的返回值上读 `rate` / `free` / `rateWas` 的。
     provider: {
       id: PROVIDER,
-      async models(provider) {
+      async models(provider, { auth } = {}) {
+        const scope = scopeOf(auth)
+        const catalog = currentModels(scope || undefined)
+        const live = buildModels(scope || undefined)
         const out = {}
-        for (const [id, model] of Object.entries(provider.models)) {
-          const known = MODELS.find((m) => m.id === id)
-          out[id] = known ? { ...model, rate: known.rate } : model
+        // 目录里已有的：以宿主给的为基础，窗口 / 能力按最新目录刷新
+        for (const [id, model] of Object.entries(provider.models ?? {})) {
+          const fresh = live[id]
+          out[id] = fresh ? { ...model, ...fresh, rate: fresh.rate } : model
+        }
+        // 目录新增的：直接补进来（config 钩子只在加载时跑一次，追不上新模型）；
+        // 目录里已消失且带 reasoning 标记的（说明是本插件声明的）一并收走，
+        // 用户自己加的条目（没有这些标记）不动。
+        for (const [id, model] of Object.entries(live)) {
+          if (!(id in out)) out[id] = model
+        }
+        for (const [id, model] of Object.entries(out)) {
+          if (!live[id] && model?.reasoning === true && model?.interleaved?.field === 'reasoning_content') delete out[id]
         }
         return out
       },
@@ -679,7 +696,7 @@ function jsonResponse(status, body) {
 
 export const _internal = {
   buildModels,
-  MODELS,
+  currentModels,
   TELEAI_BASE_URL,
   TELEAI_ORIGIN,
   explainFailure,

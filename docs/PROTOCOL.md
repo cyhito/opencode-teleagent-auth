@@ -139,7 +139,13 @@ sig = hex(HMAC-SHA256(key, msg))
 ### 模型目录
 
 来自账号配置 `~/.config/TeleAgent/users/<scope>/TeleAgent.jsonc` 的
-`provider.NewApi.models`（客户端真正在用的那份）：
+`provider.NewApi.models`（客户端真正在用的那份）。**插件运行时直接读它**
+（`lib/catalog.mjs`，30 秒缓存），不再把清单编译进代码：桌面端上新模型
+（2026-12-29 实测目录里已有 `deepseek-v4.1-flash-1214-53zmyk`）不需要插件发版。
+同一段里的 `blacklist` 是客户端自己下架的 id（如旧的 `deepseek-v4.1-flash-1214`），
+插件同样不暴露；`tele-safety-answer` 是内部安全审核模型，始终隐藏。
+
+收录时（2026-12-04）的快照：
 
 | modelID | 名称 | context | output | 图片 |
 |---|---|---|---|---|
@@ -152,6 +158,11 @@ sig = hex(HMAC-SHA256(key, msg))
 图片能力是实测结论（同一张「蓝色三角形 + 文字 42」逐个试），
 不是上游目录的声明——客户端自己的目录把 `chat-pro`/`chat-flash` 标成
 `Input.Image:false`，与实测不符，以实测为准。
+
+窗口上限也随目录更新：2026-12-29 那份里 `chat-pro`/`chat-flagship`/`chat-flash`/
+`qwen4-max`/`kimi-k3.1-pro-a` 的 context 已是 1,000,000（收录时是 400K/200K）。
+目录新增、尚无实测记录的模型（如 DeepSeek）不带积分倍率、按不支持图片处理；
+实测结论按 id 覆盖在 `lib/catalog.mjs` 的 `KNOWN_OVERRIDES`。
 
 ### 图片：三种 400 的文案不一样，别混为一谈（2026-12-03 复测）
 
@@ -192,7 +203,7 @@ data URL、带 `detail`、多图、`stream`、`stream+tools`、95KB 真实 JPEG�
 
 积分倍率（`x0.6` 这类）来自厂商选择器自己的写法。
 
-实现：`lib/models.mjs`。
+实现：`lib/catalog.mjs`（读目录）+ `lib/models.mjs`（转 OpenCode `Model`）。
 
 ### 未知 model id 会静默回落
 

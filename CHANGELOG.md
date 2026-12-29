@@ -3,6 +3,26 @@
 本仓库与 npm 包同名，都是 `opencode-teleagent-auth`（magpie / OpenCode 的 TeleAgent 供应商插件）；
 不依赖、也不包含 DeepSeek Harness 的插件。
 
+## 0.3.0 — 2026-12-29
+
+模型目录改成**活的**，上新模型不再需要插件发版：
+
+- 修「桌面端已有的 DeepSeek 模型接不进来」：2026-12-29 桌面端目录里已有
+  `deepseek-v4.1-flash-1214-53zmyk`（旧 id `deepseek-v4.1-flash-1214` 进了客户端
+  blacklist），而插件的静态清单没有它——选择器里不出现，请求被本地 404。
+- 新增 `lib/catalog.mjs`：运行时读桌面端账号配置
+  `~/.config/TeleAgent/users/<scope>/TeleAgent.jsonc` 的 `provider.NewApi.models`
+  （30 秒缓存，只读本地文件、不联网），尊重 `blacklist`，隐藏内部安全模型
+  `tele-safety-answer`；读不到配置时回退到内置保底清单。
+- `config` / `provider.models` 钩子与 loader 的未知 id 拦截全部按活目录走：
+  `provider.models` 会把目录新增的模型补进 magpie 已缓存的列表、按最新目录刷新
+  窗口上限，并收走目录里已消失的插件模型（用户自定义条目不动）。
+- 窗口上限跟着目录更新（`chat-pro` 等已是 1M，不再是收录时的 400K）；
+  图片能力与积分倍率仍按 id 用实测结论覆盖，新模型保守处理
+  （不支持图片、不带倍率后缀）。
+- 新增 `test/catalog.test.mjs`（JSONC 解析、blacklist、排序、缓存、钩子与
+  loader 的放行/拦截）；原有静态清单用例改为锁保底清单。
+
 ## 0.2.2 — 2026-12-04
 
 修「老会话一直 400、新会话正常」：

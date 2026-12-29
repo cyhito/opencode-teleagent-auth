@@ -7,7 +7,7 @@
  * 运行：
  *   bun test test/            （magpie 自带 bun：~/.cache/magpie/bun/<ver>/magpie-bun）
  */
-import { describe, it, expect } from 'bun:test'
+import { describe, it, expect, beforeEach, afterEach } from 'bun:test'
 import crypto from 'node:crypto'
 
 import {
@@ -17,7 +17,8 @@ import {
   createSignedFetch,
   isUpstreamHost,
 } from '../lib/sign.mjs'
-import { MODELS, buildModels, VISION_MODEL_IDS, TELEAI_BASE_URL, TELEAI_SIGNED_PATH } from '../lib/models.mjs'
+import { currentModels, buildModels, visionModelIds, FALLBACK_MODELS, TELEAI_BASE_URL, TELEAI_SIGNED_PATH } from '../lib/models.mjs'
+import { invalidateCatalog } from '../lib/catalog.mjs'
 import { createGuard, GuardBlockedError, DEFAULT_GUARD } from '../lib/guard.mjs'
 
 // ---------------------------------------------------------------- 签名
@@ -253,16 +254,35 @@ describe('createSignedFetch', () => {
 // ---------------------------------------------------------------- 模型目录
 
 describe('MODELS / buildModels', () => {
-  it('8 个模型，id 与桌面端目录一致', () => {
-    expect(MODELS.map((m) => m.id)).toEqual([
+  // 模型目录现在读桌面端账号配置（lib/catalog.mjs）；这些用例锁的是
+  // **读不到桌面端时的保底清单**，所以把环境指到不存在的目录。
+  const prev = {
+    TELEAGENT_DATA: process.env.TELEAGENT_DATA,
+    TELEAGENT_CONFIG: process.env.TELEAGENT_CONFIG,
+  }
+  beforeEach(() => {
+    process.env.TELEAGENT_DATA = '/tmp/te-sign-does-not-exist'
+    process.env.TELEAGENT_CONFIG = '/tmp/te-sign-does-not-exist-config'
+    invalidateCatalog()
+  })
+  afterEach(() => {
+    for (const [key, value] of Object.entries(prev)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    invalidateCatalog()
+  })
+
+  it('保底 8 个模型，id 与收录时的桌面端目录一致', () => {
+    expect(currentModels().map((m) => m.id)).toEqual([
       'chat-pro', 'chat-flagship', 'chat-flash',
       'xing4.1-preview', 'qwen4-max', 'kimi-k3.1-pro-a',
       'chat-lite', 'chat-nano',
     ])
   })
 
-  it('上下文与输出上限来自实测目录', () => {
-    const byId = Object.fromEntries(MODELS.map((m) => [m.id, m]))
+  it('保底的上下文与输出上限来自实测目录', () => {
+    const byId = Object.fromEntries(currentModels().map((m) => [m.id, m]))
     expect(byId['chat-pro'].contextWindow).toBe(400_000)
     expect(byId['chat-pro'].maxTokens).toBe(65_536)
     expect(byId['chat-lite'].contextWindow).toBe(100_000)
@@ -278,7 +298,7 @@ describe('MODELS / buildModels', () => {
   })
 
   it('倍率用厂商写法，且不等于 0（0 会被 magpie 当作「没有倍率」）；限时免费的模型没有倍率', () => {
-    for (const m of MODELS) {
+    for (const m of currentModels()) {
       if (m.id === 'xing4.1-preview') {
         expect(m.rate).toBeUndefined()
         continue
@@ -289,7 +309,7 @@ describe('MODELS / buildModels', () => {
   })
 
   it('只有实测支持视觉的模型声明图片', () => {
-    expect(VISION_MODEL_IDS).toEqual(['chat-pro', 'chat-flash'])
+    expect(visionModelIds()).toEqual(['chat-pro', 'chat-flash'])
     const models = buildModels()
     expect(models['chat-pro'].modalities.input).toContain('image')
     expect(models['chat-flash'].modalities.input).toContain('image')
@@ -318,6 +338,10 @@ describe('MODELS / buildModels', () => {
 
   it('基地址以 /v1 结尾（magpie 会拼 /chat/completions）', () => {
     expect(TELEAI_BASE_URL.endsWith('/v1')).toBe(true)
+  })
+
+  it('FALLBACK_MODELS 与 currentModels 的保底是同一份清单', () => {
+    expect(currentModels()).toEqual(FALLBACK_MODELS)
   })
 })
 

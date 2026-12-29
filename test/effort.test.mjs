@@ -20,7 +20,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { MODELS, TELEAI_ACCEPTED_EFFORTS, TELEAI_DEFAULT_EFFORT, buildModels } from '../lib/models.mjs'
+import { currentModels, TELEAI_ACCEPTED_EFFORTS, TELEAI_DEFAULT_EFFORT, buildModels } from '../lib/models.mjs'
+import { invalidateCatalog } from '../lib/catalog.mjs'
 import { normalizeUpstreamBody, reasoningOfBody } from '../lib/effort.mjs'
 import TeleAgentPlugin from '../index.mjs'
 import { writeAsar } from './helpers/asar-fixture.mjs'
@@ -113,6 +114,23 @@ describe('reasoningOfBody', () => {
 })
 
 describe('模型清单不越权声明档位', () => {
+  const prev = {
+    TELEAGENT_DATA: process.env.TELEAGENT_DATA,
+    TELEAGENT_CONFIG: process.env.TELEAGENT_CONFIG,
+  }
+  beforeEach(() => {
+    process.env.TELEAGENT_DATA = '/tmp/te-effort-catalog-does-not-exist'
+    process.env.TELEAGENT_CONFIG = '/tmp/te-effort-catalog-does-not-exist-config'
+    invalidateCatalog()
+  })
+  afterEach(() => {
+    for (const [key, value] of Object.entries(prev)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    invalidateCatalog()
+  })
+
   it('插件不声明 reasoningEfforts（magpie 的模型 schema 不读它，声明了是假的）', () => {
     // 结论来自 magpie 二进制：provider.info() 合并 config/plugin 模型时只读
     // capabilities.reasoning（布尔），档位来自它自己的 provider 配置
@@ -126,7 +144,7 @@ describe('模型清单不越权声明档位', () => {
   it('目录里的 8 个模型：有倍率的都有 rate，限时免费的没有', () => {
     const models = buildModels()
     expect(Object.keys(models)).toHaveLength(8)
-    for (const id of MODELS.map((m) => m.id)) {
+    for (const id of currentModels().map((m) => m.id)) {
       if (id === 'xing4.1-preview') expect(models[id].rate).toBeUndefined()
       else expect(models[id].rate).toBeTruthy()
     }
@@ -191,6 +209,7 @@ describe('loader fetch 的接线（真实故障复现）', () => {
     process.env.TELEAGENT_CONFIG = path.join(home, '.config', 'TeleAgent')
     process.env.TELEAGENT_APP_PATH = home
     process.env.PATH = `${stubbed}${path.delimiter}${prev.PATH ?? ''}`
+    invalidateCatalog()
   })
 
   afterEach(() => {
@@ -198,6 +217,7 @@ describe('loader fetch 的接线（真实故障复现）', () => {
       if (v === undefined) delete process.env[k]
       else process.env[k] = v
     }
+    invalidateCatalog()
     try { fs.rmSync(home, { recursive: true, force: true }) } catch { /* ignore */ }
     try { fs.rmSync(stubbed, { recursive: true, force: true }) } catch { /* ignore */ }
   })
